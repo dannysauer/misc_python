@@ -1,0 +1,78 @@
+Fixes of 2026-11-29: seeded faults and the closed loop
+=====================================================
+
+Captured 2026-11-29, with Python 3.13 on Linux.
+
+What changed. A reading's age is counted from the run (HVP-008), a sample that
+VictoriaMetrics returns between two points of the time grid is dropped,
+training.step_minutes can be at most 20, and decide refuses a model file that
+train could not have written for the configuration (HVP-025).
+
+1. The tests. 585 pass, where 531 did before the fixes.
+
+2. Seeded faults. 47 single faults were put into the changed code, one at a time,
+   and the whole suite run against each. 45 were caught:
+
+        1 killed   outlook.py: 'recent = history.grid.times >= now - MAX_READING_AGE_MIN' -> 'recent = history.grid.tim
+        2 killed   outlook.py: 'recent = history.grid.times >= now - MAX_READING_AGE_MIN' -> 'recent = history.grid.tim
+        3 killed   outlook.py: 'recent = history.grid.times >= now - MAX_READING_AGE_MIN' -> 'recent = history.grid.tim
+        4 killed   outlook.py: 'if not np.isfinite(values[recent]).any():' -> 'if not np.isfinite(values).any():'
+        5 killed   outlook.py: '_require_fresh(history, now)' -> ''
+        6 killed   advisor.py: 'look_ahead(config, trained, history, forecast, now)' -> 'look_ahead(config, trained, hi
+        7 killed   config.py: 'training.step_minutes <= MAX_READING_AGE_MINUTES,' -> 'training.step_minutes < MAX_READI
+        8 killed   config.py: 'training.step_minutes <= MAX_READING_AGE_MINUTES,' -> 'True,'
+        9 killed   victoriametrics.py: 'on_grid = abs(timestamp - (grid.start + index * grid.ste' -> 'on_grid = True'
+       10 killed   victoriametrics.py: '_ON_GRID_SECONDS = 1.0' -> '_ON_GRID_SECONDS = 0.0'
+       11 killed   victoriametrics.py: '_ON_GRID_SECONDS = 1.0' -> '_ON_GRID_SECONDS = 120.0'
+       12 killed   files.py: 'if len(text) > limit:' -> 'if len(text) >= limit:'
+       13 killed   files.py: 'text = file.read(limit + 1)' -> 'text = file.read(limit)'
+       14 killed   state.py: 'read_within(path, _MAX_CHARACTERS)' -> 'path.read_text()'
+       15 killed   training.py: 'json.loads(read_within(path, _MAX_CHARACTERS))' -> 'json.loads(path.read_text())'
+       16 killed   training.py: 'except (OSError, ValueError, RecursionError) as error:' -> 'except (OSError, ValueErro
+       17 killed   training.py: 'if table["inputs"] != model_inputs(config):' -> 'if False:'
+       18 killed   training.py: 'table = _table(stored, TrainedModel)' -> 'table = stored'
+       19 killed   training.py: 'fitted = _table(table["model"], ThermalModel)' -> 'fitted = table["model"]'
+       20 killed   training.py: 'for entry in (_table(each, HorizonError) for each in tab' -> 'for entry in table["hold
+       21 killed   training.py: 'if not model.keeps_the_signs or max(map(abs, weights.val' -> 'if max(map(abs, weights.
+       22 killed   training.py: 'if not model.keeps_the_signs or max(map(abs, weights.val' -> 'if not model.keeps_the_s
+       23 killed   training.py: 'if fitted["step_seconds"] != step_seconds or model.lag_h' -> 'if model.lag_hours not i
+       24 killed   training.py: 'if fitted["step_seconds"] != step_seconds or model.lag_h' -> 'if fitted["step_seconds"
+       25 killed   training.py: 'if (light_scale is None) == bool(config.history.solar):' -> 'if False:'
+       26 killed   training.py: 'if light_scale is not None and light_scale <= 0:' -> 'if light_scale is not None and l
+       27 killed   training.py: 'if light_scale is not None and light_scale <= 0:' -> 'if False:'
+       28 SURVIVED training.py: 'if not isinstance(table["holdout"], list):' -> 'if False:'
+       29 killed   training.py: 'if shortcoming := trained.shortcoming():' -> 'if shortcoming := None:'
+       30 killed   training.py: 'weights = {name: number(weight) for name, weight in fitt' -> 'weights = dict(fitted["c
+       31 killed   training.py: 'number(fitted["lag_hours"]))' -> 'fitted["lag_hours"])'
+       32 killed   training.py: 'light_scale = None if table["light_scale"] is None else ' -> 'light_scale = table["lig
+       33 killed   training.py: 'trained_at=_text(table["trained_at"]),' -> 'trained_at=table["trained_at"],'
+       34 killed   training.py: 'history_days=number(table["history_days"]),' -> 'history_days=table["history_days"],'
+       35 killed   training.py: 'windows=_count(table["windows"]),' -> 'windows=table["windows"],'
+       36 killed   training.py: 'rate_error=number(table["rate_error"]),' -> 'rate_error=table["rate_error"],'
+       37 killed   training.py: 'hours=number(entry["hours"]),' -> 'hours=entry["hours"],'
+       38 killed   training.py: 'model_error=number(entry["model_error"]),' -> 'model_error=entry["model_error"],'
+       39 killed   training.py: 'no_change_error=number(entry["no_change_error"]),' -> 'no_change_error=entry["no_chang
+       40 killed   training.py: 'runs=_count(entry["runs"]),' -> 'runs=entry["runs"],'
+       41 killed   training.py: 'if isinstance(value, bool) or not isinstance(value, int)' -> 'if isinstance(value, boo
+       42 killed   training.py: 'if isinstance(value, bool) or not isinstance(value, int)' -> 'if not isinstance(value,
+       43 killed   training.py: 'value.keys() != {spec.name for spec in fields(cls)}' -> 'not value.keys() >= {spec.nam
+       44 killed   thermal.py: 'return self.coefficients.keys() == _SIGNS.keys() and all' -> 'return all('
+       45 killed   thermal.py: 'low <= self.coefficients[name] <= high for name, (low, h' -> 'low <= self.coefficients[
+       46 SURVIVED thermal.py: 'low <= self.coefficients[name] <= high for name, (low, h' -> 'self.coefficients[name] <
+       47 killed   limits.py: 'if found is None:\n        raise ValueError(value)\n    re' -> 'return found'
+
+   Number 28 showed a check that could never matter: a check of the model that is
+   not a list is refused by the checks around it. The check was removed. Number 46
+   showed a missing case: the only test of a weight below its limit used a weight
+   that the model's own check also catches. The case "a-furnace-that-cools" was
+   added to test_training.py::test_a_model_file_train_could_not_have_written_is_refused,
+   and fault 46, run again, was caught.
+
+3. The closed loop. "python tests/closed_loop.py 10" prints the same 33 lines as
+   before the fixes, sha256 01ef19f433c18dbf... Its runs fall on the five-minute
+   marks and its model is one train wrote, so none of the fixes should show there,
+   and none does. The figures in 2026-11-16-closed-loop-simulation.txt still
+   describe the code.
+
+What this does not show. That the limits are right for a real house, or how old
+the sample behind a point of the grid is on a real VictoriaMetrics.
