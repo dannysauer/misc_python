@@ -1,0 +1,333 @@
+Restructuring of 2026-12-12: what changed in behaviour and what did not
+======================================================================
+
+Captured 2026-12-12, with Python 3.13 on Linux.
+
+What changed. After the owner's second thermo-nuclear-code-quality-review, the
+conditions a model has to meet are in TrainedModel.shortcoming, which now takes the
+configuration. train asks it before writing a model and model_file.py, a new module,
+asks it after reading one. ThermalModel refuses weights the fit would not give. The
+limit on the size of a weight is gone. The check of a reading's age moved into
+outlook.recent_history. TimeGrid.index_at places a sample on the grid, and scalars.py
+holds the two readers of a single number. Two reviews of that change then turned up
+tracebacks on hostile input that were older than it, and those were closed.
+
+Baseline. Commit 1e21bbc, extracted with "git archive HEAD hvac_predict". Each script
+below ran once with PYTHONPATH set to the baseline's src directory and once in the
+working tree, with the same interpreter and the same installed packages.
+
+Results
+-------
+
+1. The tests. 620 pass, where 585 did.
+
+2. Damaged files (fuzz_files.py, below, with 3000 cases and seed 5). A model file
+   that train wrote and a state file each had one thing changed, 3,000 times: a
+   value replaced, a key removed or a key added, at any depth. Each file went
+   through load_model or load_state, and the result or the one-line error was
+   printed. Eight whole-file texts followed, such as an empty file and one nested
+   100,000 deep.
+
+       6,016 lines from each. No traceback in either.
+       state files: all 3,000 lines the same.
+       model files: 2,977 of 3,000 the same. Of the other 23, 22 hold a weight
+       greater than a million in size. The baseline refused them and the new code
+       loads them, which is the point of the change: train can write such a weight
+       when a driver is in an odd unit, and the baseline then refused its own file.
+       The last has its format number written as true. The baseline loaded it and
+       the new code refuses it.
+       whole-file texts: one error message differs. For the file nested too deep
+       it read "maximum recursion depth exceeded" and now reads "model.json is
+       nested too deep to read".
+
+3. Models and predictions (equiv_model.py, below). Two houses were trained, and
+   each model predicted its house in 20 cases: the newest 0, 1, 3, 4 or 5 samples
+   missing, with the run 0, 1, 120 or 299 seconds after the newest sample. Every
+   number was printed with float.hex, and each refusal as its message.
+
+       identical, 94 lines, sha256 f16e360babc0a574..., 14 refusals among the 40.
+
+4. The closed loop. "python tests/closed_loop.py 10" printed the same 33 lines from
+   both, sha256 01ef19f433c18dbf...
+
+5. Seeded faults in the restructuring. 51 single faults were put into the changed
+   code, one at a time, and the whole suite run against each. 50 were caught:
+
+        1 killed   model_file.py: 'if stored.pop("format") != _FORMAT:\n        raise ValueE' -> 'stored.pop("format")'
+        2 killed   model_file.py: 'table = _table(stored, TrainedModel)' -> 'table = stored'
+        3 killed   model_file.py: 'fitted = _table(table["model"], ThermalModel)' -> 'fitted = table["model"]'
+        4 killed   model_file.py: 'for entry in (_table(each, HorizonError) for each in tab' -> 'for entry in table["ho
+        5 killed   model_file.py: 'value.keys() != {spec.name for spec in fields(cls)}' -> 'not value.keys() >= {spec.n
+        6 killed   model_file.py: '{name: number(weight) for name, weight in fitted["coeffi' -> 'dict(fitted["coefficie
+        7 SURVIVED model_file.py: '_count(fitted["step_seconds"]),' -> 'fitted["step_seconds"],'
+        8 killed   model_file.py: 'number(fitted["lag_hours"]),' -> 'fitted["lag_hours"],'
+        9 killed   model_file.py: 'light_scale=None if light_scale is None else number(ligh' -> 'light_scale=light_scal
+       10 killed   model_file.py: 'trained_at=_text(table["trained_at"]),' -> 'trained_at=table["trained_at"],'
+       11 killed   model_file.py: 'history_days=number(table["history_days"]),' -> 'history_days=table["history_days"],
+       12 killed   model_file.py: 'windows=_count(table["windows"]),' -> 'windows=table["windows"],'
+       13 killed   model_file.py: 'rate_error=number(table["rate_error"]),' -> 'rate_error=table["rate_error"],'
+       14 killed   model_file.py: 'hours=number(entry["hours"]),' -> 'hours=entry["hours"],'
+       15 killed   model_file.py: 'model_error=number(entry["model_error"]),' -> 'model_error=entry["model_error"],'
+       16 killed   model_file.py: 'no_change_error=number(entry["no_change_error"]),' -> 'no_change_error=entry["no_cha
+       17 killed   model_file.py: 'runs=_count(entry["runs"]),' -> 'runs=entry["runs"],'
+       18 killed   model_file.py: 'if isinstance(value, bool) or not isinstance(value, int)' -> 'if isinstance(value, b
+       19 killed   model_file.py: 'if isinstance(value, bool) or not isinstance(value, int)' -> 'if not isinstance(valu
+       20 killed   model_file.py: 'if trained.inputs != model_inputs(config):' -> 'if False:'
+       21 killed   model_file.py: 'if shortcoming := trained.shortcoming(config):' -> 'if shortcoming := None:'
+       22 killed   model_file.py: 'except (OSError, ValueError) as error:' -> 'except OSError as error:'
+       23 killed   training.py: 'if self.model.step_seconds != config.training.step_secon' -> 'if False:'
+       24 killed   training.py: 'if self.model.lag_hours not in _LAG_CANDIDATES_HOURS:' -> 'if False:'
+       25 killed   training.py: 'if not (light is not None and light > 0 if config.histor' -> 'if config.history.solar
+       26 killed   training.py: 'if not (light is not None and light > 0 if config.histor' -> 'if not (light is not Non
+       27 killed   training.py: 'if not (light is not None and light > 0 if config.histor' -> 'if not (light is not Non
+       28 killed   thermal.py: 'if self.coefficients.keys() != _SIGNS.keys() or not all(' -> 'if not all('
+       29 killed   thermal.py: 'low <= self.coefficients[name] <= high for name, (low, h' -> 'low <= self.coefficients[
+       30 killed   thermal.py: 'low <= self.coefficients[name] <= high for name, (low, h' -> 'self.coefficients[name] <
+       31 killed   files.py: 'if len(text) > limit:' -> 'if len(text) >= limit:'
+       32 killed   files.py: 'text = file.read(limit + 1)' -> 'text = file.read(limit)'
+       33 killed   files.py: 'except RecursionError as error:' -> 'except ZeroDivisionError as error:'
+       34 killed   grid.py: 'if not math.isfinite(time):\n            return None' -> ''
+       35 killed   grid.py: '_ON_GRID_SECONDS = 1.0' -> '_ON_GRID_SECONDS = 0.0'
+       36 killed   grid.py: '_ON_GRID_SECONDS = 1.0' -> '_ON_GRID_SECONDS = 120.0'
+       37 killed   grid.py: 'return index if on_grid and 0 <= index < self.size else ' -> 'return index if on_grid and
+       38 killed   grid.py: 'return index if on_grid and 0 <= index < self.size else ' -> 'return index if on_grid and
+       39 killed   grid.py: 'return index if on_grid and 0 <= index < self.size else ' -> 'return index if 0 <= index <
+       40 killed   victoriametrics.py: 'if index is not None and math.isfinite(value):' -> 'if index is not None:'
+       41 killed   outlook.py: 'recent = grid.times >= now - MAX_READING_AGE_MINUTES * 6' -> 'recent = grid.times >= gr
+       42 killed   outlook.py: 'recent = grid.times >= now - MAX_READING_AGE_MINUTES * 6' -> 'recent = grid.times > now
+       43 killed   outlook.py: 'recent = grid.times >= now - MAX_READING_AGE_MINUTES * 6' -> 'recent = grid.times >= no
+       44 killed   outlook.py: 'if not np.isfinite(values[recent]).any():' -> 'if not np.isfinite(values).any():'
+       45 killed   outlook.py: '{"indoor": history.indoor, **history.drivers.series()}' -> 'history.drivers.series()'
+       46 killed   config.py: 'if kind is float and finite(value) is None:' -> 'if False:'
+       47 killed   config.py: 'training.step_minutes <= MAX_READING_AGE_MINUTES,' -> 'training.step_minutes < MAX_READI
+       48 killed   scalars.py: 'if found is None:\n        raise ValueError(value)\n    re' -> 'return found'
+       49 killed   scalars.py: 'except OverflowError:  # an integer can be spelled too l' -> 'except ZeroDivisionError:
+       50 killed   scalars.py: 'if isinstance(value, bool) or not isinstance(value, (int' -> 'if not isinstance(value,
+       51 killed   cli.py: 'if shortcoming := trained.shortcoming(config):' -> 'if shortcoming := None:'
+
+   Number 7 showed a missing case: a step written as 300.0 is refused only by the
+   check of its kind, and no test wrote one. The case "a-step-with-a-decimal-point"
+   was added to
+   test_model_file.py::test_a_file_that_has_not_the_form_of_a_model_is_refused,
+   and fault 7, run again, was caught.
+
+6. Seeded faults in the fixes that followed the two reviews. All 13 were caught:
+
+        1 killed   grid.py: 'if not self.start - _ON_GRID_SECONDS <= time <= self.end' -> ''
+        2 killed   grid.py: 'if not self.start - _ON_GRID_SECONDS <= time <= self.end' -> 'if not self.start - _ON_GRID
+        3 killed   grid.py: 'if not self.start - _ON_GRID_SECONDS <= time <= self.end' -> 'if not time <= self.end + _O
+        4 killed   victoriametrics.py: 'except (AttributeError, KeyError, OverflowError, TypeErr' -> 'except (Attribute
+        5 killed   http.py: 'except (ValueError, RecursionError) as error:' -> 'except ValueError as error:'
+        6 killed   training.py: 'if not all(map(math.isfinite, errors)):' -> 'if False:'
+        7 killed   training.py: 'errors += [e for each in self.holdout for e in (each.mod' -> ''
+        8 killed   training.py: 'errors = [self.rate_error]' -> 'errors = []'
+        9 killed   model_file.py: 'if _count(stored.pop("format")) != _FORMAT:' -> 'if stored.pop("format") != _FORMAT:
+       10 killed   config.py: 'except ValueError as error:  # TOMLDecodeError, or an in' -> 'except tomllib.TOMLDecodeE
+       11 killed   thermal.py: 'varying[FEATURES.index("wind")] &= _varies(' -> 'varying[FEATURES.index("wind")] = _var
+       12 killed   thermal.py: 'if not (np.isfinite(scale) & (scale > 0)).all():' -> 'if False:'
+       13 killed   thermal.py: 'if not (np.isfinite(scale) & (scale > 0)).all():' -> 'if not (np.isfinite(scale) & (sca
+
+Differences in behaviour not covered by the comparisons, found by reading
+-------------------------------------------------------------------------
+
+Each has a test.
+
+- A stale history is refused before the forecast is fetched. When the history is
+  stale and the forecast is also unusable, the stale reading is what is reported,
+  where it was the forecast.
+- A model file is checked for its form before its settings are compared with the
+  configuration. A file that is malformed and was also trained for other settings is
+  reported as not a model, where it was reported as trained for other settings.
+- A step written as a number with a decimal point, such as 300.0, is refused in a
+  model file, where it was read as 300.
+- train refuses to write a model whose errors are not finite numbers, where it wrote
+  a file that decide then refused.
+- These ended in a traceback and no longer do. A sample from VictoriaMetrics whose
+  time is not a finite number, or lies beyond anything a float can subtract from, is
+  dropped. A sample too large for a float, and an answer from either server nested
+  too deep to parse, are reported as answers the tool cannot read. A number in the
+  configuration too large for a float is reported as not finite, and an integer of
+  thousands of digits as not valid TOML. A history in which the wind blew only where
+  no window is fitted gets no weight for the wind, and one with a driver in a unit
+  too small to weigh is reported as such.
+
+fuzz_files.py
+-------------
+
+"""Load many damaged model and state files through whichever code is importable, and print what happens.
+
+Run against the baseline and the restructured code; the outputs are compared line by line.
+"""
+
+import copy
+import dataclasses
+import importlib.util
+import inspect
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, "tests")
+from fakes import ALL_DRIVERS, NOW, WEATHER_UNITS, FakeMetrics, hourly_forecast, write_config  # noqa: E402
+from house import simulate_house  # noqa: E402
+
+from hvac_predict.errors import HvacPredictError  # noqa: E402
+from hvac_predict.forecast import parse_forecast  # noqa: E402
+from hvac_predict.state import load_state  # noqa: E402
+from hvac_predict.training import train  # noqa: E402
+
+if importlib.util.find_spec("hvac_predict.model_file") is not None:
+    from hvac_predict.model_file import load_model, save_model
+else:
+    from hvac_predict.training import load_model, save_model
+
+VALUES = [None, True, False, 0, -1, 1, 3, 300, 5.0, 3.0, -0.5, 0.25, 1e5, 1e7, -1e7, 1e308, float("nan"),
+          float("inf"), "x", "3", "", [], [1], {}, {"a": 1}, 10**400]
+
+
+def exact(value):
+    if isinstance(value, float):
+        return value.hex()
+    if isinstance(value, dict):
+        return {key: exact(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [exact(item) for item in value]
+    return value
+
+
+def paths(node, here=()):
+    """Yield every place in a JSON value, including one new key in each table."""
+    yield here
+    if isinstance(node, dict):
+        for key, item in node.items():
+            yield from paths(item, (*here, key))
+        yield (*here, "extra")
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from paths(item, (*here, index))
+
+
+def mutated(good, rng):
+    places = [place for place in paths(good) if place]
+    place = places[int(rng.integers(len(places)))]
+    damaged = copy.deepcopy(good)
+    holder = damaged
+    for key in place[:-1]:
+        holder = holder[key]
+    if rng.random() < 0.15 and place[-1] != "extra":
+        del holder[place[-1]]
+        return f"delete {place}", damaged
+    value = VALUES[int(rng.integers(len(VALUES)))]
+    if rng.random() < 0.3 and isinstance(holder.get(place[-1]) if isinstance(holder, dict) else None, (int, float)):
+        value = float(holder[place[-1]]) * float(rng.choice([-1.0, 1e-9, 2.0, 1e7, 0.0]))
+    holder[place[-1]] = value
+    return f"set {place} = {value!r}", damaged
+
+
+def outcome(load):
+    try:
+        return "loaded " + json.dumps(exact(load()), sort_keys=True)
+    except HvacPredictError as error:
+        return f"{type(error).__name__}: {error}"
+    except Exception as error:  # noqa: BLE001
+        return f"TRACEBACK {type(error).__name__}"
+
+
+count, seed = int(sys.argv[1]), int(sys.argv[2])
+rng = np.random.default_rng(seed)
+house = simulate_house(days=30.0, end=NOW)
+series = {"indoor": house.indoor, **dataclasses.asdict(house.drivers)}
+with tempfile.TemporaryDirectory() as directory:
+    here = Path(directory)
+    config = write_config(here, history=ALL_DRIVERS, training={"days": 30.0})
+    save_model(train(config, FakeMetrics(series), now=NOW), config.model_path)
+    good_model = json.loads(config.model_path.read_text())
+    good_state = {"target": 21.0, "seen_at": NOW - 600, "change": {"at": NOW - 900, "started_from": 23.5},
+                  "choice": {"preference": "heat", "at": NOW - 1200}, "sent": [[21.0, 23.0], [19.0, 21.0]]}
+    for _ in range(count):
+        what, damaged = mutated(good_model, rng)
+        config.model_path.write_text(json.dumps(damaged))
+        result = outcome(lambda: dataclasses.asdict(load_model(config.model_path, config)))
+        print("model", what, "=>", result.replace(directory, "DIR"))
+    for _ in range(count):
+        what, damaged = mutated(good_state, rng)
+        config.state_path.write_text(json.dumps(damaged))
+        loaded = load_state(config.state_path, now=NOW)
+        print("state", what, "=>", "None" if loaded is None else json.dumps(exact(dataclasses.asdict(loaded)), sort_keys=True))
+    for text in ("", "not json", "[" * 100_000, "x" * 200_000, "{}", "[]", "null", "5"):
+        config.model_path.write_text(text)
+        config.state_path.write_text(text)
+        print("model text", len(text), outcome(lambda: dataclasses.asdict(load_model(config.model_path, config))).replace(directory, "DIR")[:200])
+        print("state text", len(text), load_state(config.state_path, now=NOW))
+
+equiv_model.py
+--------------
+
+"""Train models and predict houses through whichever code is importable, and print every number in hex."""
+
+import dataclasses
+import inspect
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, "tests")
+from fakes import ALL_DRIVERS, NOW, WEATHER_UNITS, FakeMetrics, hourly_forecast, write_config  # noqa: E402
+from house import simulate_house  # noqa: E402
+
+from hvac_predict.errors import HvacPredictError  # noqa: E402
+from hvac_predict.forecast import parse_forecast  # noqa: E402
+from hvac_predict.outlook import look_ahead, recent_history  # noqa: E402
+from hvac_predict.training import train  # noqa: E402
+
+TAKES_NOW = "now" in inspect.signature(look_ahead).parameters
+
+
+def exact(value):
+    if isinstance(value, float):
+        return value.hex()
+    if isinstance(value, dict):
+        return {key: exact(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [exact(item) for item in value]
+    return value
+
+
+def outlook_of(config, trained, metrics, forecast, run_at):
+    history = recent_history(metrics, config, trained.model, run_at)
+    if TAKES_NOW:
+        return look_ahead(config, trained, history, forecast, run_at)
+    return look_ahead(config, trained, history, forecast)
+
+
+for walls, days in ((False, 30), (True, 40)):
+    house = simulate_house(days=days, end=NOW, walls=walls)
+    series = {"indoor": house.indoor, **dataclasses.asdict(house.drivers)}
+    with tempfile.TemporaryDirectory() as directory:
+        config = write_config(Path(directory), history=ALL_DRIVERS, training={"days": float(days)})
+        trained = train(config, FakeMetrics(series), now=NOW)
+        print("trained", walls, exact(dataclasses.asdict(trained)))
+        forecast = parse_forecast(
+            hourly_forecast(12, temperature=8.0, wind_speed=12.0, precipitation=0.4, cloud_coverage=60),
+            WEATHER_UNITS,
+            config.units,
+        )
+        for gap in (0, 1, 3, 4, 5):
+            for late in (0.0, 1.0, 120.0, 299.0):
+                gappy = {name: values.copy() for name, values in series.items()}
+                if gap:
+                    for name in ("indoor", "outdoor", "wind", "heating"):
+                        gappy[name][-gap:] = np.nan
+                try:
+                    outlook = outlook_of(config, trained, FakeMetrics(gappy), forecast, NOW + late)
+                except HvacPredictError as error:
+                    print("outlook", walls, gap, late, f"{type(error).__name__}: {error}")
+                    continue
+                for name in ("minutes", "indoor", "outdoor"):
+                    print("outlook", walls, gap, late, name, exact(getattr(outlook, name).tolist()))
